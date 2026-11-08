@@ -30,6 +30,43 @@ Nel testo delle slide (anche dentro le tabelle) usa le doppie graffe:
 Convenzione: `{{<id>.risultato}}`, `{{<id>.commento}}` (aree), `{{<id>.attivita}}` (sottogruppi).
 Gli `id` sono nel foglio **Libreria** dell'Excel.
 
+### Slide "Sintesi" (punti di forza / aree da rafforzare)
+
+I 3 sottogruppi col punteggio più alto e i 3 col più basso, in due modi:
+
+- **tabelle già impaginate**: `{{sintesi.tabella_forza}}` e `{{sintesi.tabella_rafforzare}}`
+- **testi singoli** (per una tabella disegnata nel template):
+  `{{sintesi.forza1.nome}}` `{{sintesi.forza1.punteggio}}` … `{{sintesi.forza3.punteggio}}`,
+  `{{sintesi.rafforzare1.nome}}` `{{sintesi.rafforzare1.punteggio}}` … (1 = il più basso)
+
+### Grafici e tabelle generati (grafica Galactica)
+
+Si scrive il marcatore in una casella di testo: alla compilazione la casella
+viene sostituita dal grafico/tabella **alla misura della grafica**, con
+l'angolo in alto a sinistra dove sta la casella (la misura della casella non
+conta). Font Raleway ovunque: per i grafici è incluso in `assets/fonts`
+(licenza OFL), le tabelle native lo prendono dal PC che apre il file.
+
+| Marcatore | Cosa diventa | Misura (L × A) |
+|---|---|---|
+| `{{radar.aree}}` | radar delle 4 aree (cornice #7d4199, interno #93358f, 12 pt) | 14,15 × 12,55 cm |
+| `{{sunburst.aree}}` | sunburst aree/sottogruppi (centro 13 pt bianco, spicchi 7 pt) | 15,55 × 15,55 cm |
+| `{{sintesi.tabella_forza}}` / `{{sintesi.tabella_rafforzare}}` | tabelle Sintesi (titolo viola / rosa) | 13,49 × 7,11 cm |
+| `{{radar_reporting.azienda}}` / `.settore` | radar temi di reporting (rosa / blu) | 16,7 × 10,5 cm |
+| `{{radar_diversita.azienda}}` / `.settore` | radar dimensioni DEIA (viola / arancio) | 16,7 × 10,5 cm |
+| `{{descrizioni.tabella1}}` / `2` | descrizioni per score, 5 temi per slide | 31,09 × 13,79 cm |
+| `{{matrice.tabella}}` | posizionamento, righe colorate per quadrante | 29,85 × 11,18 cm |
+| `{{matrice.grafico}}` | grafico a quadranti con i codici dei temi | 10,5 × 10,5 cm |
+| `{{matrice.legenda}}` | legenda codice → tema | 9,22 × 9,42 cm |
+
+Colori e misure stanno nelle costanti in testa alle funzioni
+(`RADAR_AREE`, `SUNBURST`, `SINTESI_TABELLE` in `mod1/pptx_filler.py`;
+`RADAR_COLORI`, `COLORI_QUADRANTE`, `MATRICE_PPTX` in `mod2/grafico.py`;
+le tabelle mod2 in `mod2/report_pptx.py`). `template_esempio.pptx` ha già
+tutti i marcatori alla posizione giusta: si rigenera con
+`python mod1/build_template_pptx.py`, e `python mod1/verify.py` verifica tutto
+(e scrive `template_esempio_compilato.pptx`).
+
 ## L'Excel di mapping (`deia_mapping.xlsx`)
 
 - **Mapping** — `segnaposto | testo`: è ciò che l'app usa di default.

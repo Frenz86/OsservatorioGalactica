@@ -25,7 +25,7 @@ SI = "Sì"
 # codice tema -> nome tema di reporting (ordine = ordine di presentazione)
 CODICI = {
     "F": "Foundation",
-    "HR": "HR",
+    "RR": "Recruiting & Retention",
     "E": "Employment",
     "EE": "Employees Engagement",
     "ET": "Education & Training",
@@ -48,12 +48,12 @@ DOMANDE = (
     ("PQ3", "PROCESSI", "PERSONE E PROCESSI", "E2", "E", "", 1, 1),
     ("PQ4", "PROCESSI", "PERSONE E PROCESSI", "E3", "E", "", 3, 2),
     ("PQ5", "PROCESSI", "PERSONE E PROCESSI", "E1/E2", "E", "", 3, 3),
-    ("PQ6", "PROCESSI", "PERSONE E PROCESSI", "HR1/HR2", "HR", "", 2, 1),
+    ("PQ6", "PROCESSI", "PERSONE E PROCESSI", "HR1/HR2", "RR", "", 2, 1),
     ("PQ7", "PROCESSI", "PERSONE E PROCESSI", "ET1/ET4", "ET", "", 2, 1.5),
     ("CQ6", "CULTURA", "FORMAZIONE E CONSAPEVOLEZZA", "ET2/ET3", "ET", "", 3, 1.5),
-    ("PQ8", "PROCESSI", "PERSONE E PROCESSI", "HR2/E1", "HR", "E", 2.5, 1.5),
-    ("PQ9", "PROCESSI", "PERSONE E PROCESSI", "HR2/E1", "HR", "E", 2.5, 1.5),
-    ("PQ10", "PROCESSI", "PERSONE E PROCESSI", "M/HR1", "M", "HR", 3, 1.5),
+    ("PQ8", "PROCESSI", "PERSONE E PROCESSI", "HR2/E1", "RR", "E", 2.5, 1.5),
+    ("PQ9", "PROCESSI", "PERSONE E PROCESSI", "HR2/E1", "RR", "E", 2.5, 1.5),
+    ("PQ10", "PROCESSI", "PERSONE E PROCESSI", "M/HR1", "M", "RR", 3, 1.5),
     ("PQ11", "PROCESSI", "PERSONE E PROCESSI", "E2/E4", "E", "", 1.5, 1),
     ("PQ12", "PROCESSI", "PROCESSI OPERATIVI E ACCESSIBILITÀ", "E1/ND", "E", "ND", 3, 2),
     ("SQ1", "STRATEGIA", "STRATEGIA E PIANIFICAZIONE", "F", "F", "", 1.5, 1),
@@ -81,7 +81,7 @@ DOMANDE = (
     ("MQ12", "MERCATO", "CLIENTI, UTENTI E ACCESSIBILITÀ", "EU", "EU", "", 1.5, 1),
     ("MQ13", "MERCATO", "CLIENTI, UTENTI E ACCESSIBILITÀ", "EU", "EU", "", 1.5, 1),
     ("PQ17", "PROCESSI", "INNOVAZIONE, RICERCA E SVILUPPO", "E1/EU", "E", "EU", 3, 2),
-    ("PQ18", "PROCESSI", "INNOVAZIONE, RICERCA E SVILUPPO", "HR1", "HR", "", 3, 2),
+    ("PQ18", "PROCESSI", "INNOVAZIONE, RICERCA E SVILUPPO", "HR1", "RR", "", 3, 2),
     ("PQ19", "PROCESSI", "INNOVAZIONE, RICERCA E SVILUPPO", "ND", "ND", "", "", ""),
     ("MQ14", "MERCATO", "IMPATTO SOCIALE E POSIZIONAMENTO", "M", "M", "", 2.5, 1.5),
     ("MQ15", "MERCATO", "IMPATTO SOCIALE E POSIZIONAMENTO", "C", "C", "", 2.5, 1.5),
@@ -105,9 +105,18 @@ META_QUALTRICS = {"A1": "azienda", "A2": "piva", "A3": "dipendenti", "A4": "sett
 # nomi di colonna/topic (fogli Grafici_1/Grafici_2, Commenti coding) che non
 # corrispondono esattamente ai temi di CODICI: norm(nome) -> nome tema canonico
 _TEMA_ALIAS = {
-    "onboarding & retention": "HR",
-    "retention & onboarding": "HR",
+    "onboarding & retention": "Recruiting & Retention",
+    "retention & onboarding": "Recruiting & Retention",
+    "hr": "Recruiting & Retention",
     "supply chain": "Supply Chain Diversity",
+}
+
+# etichette dei fogli Grafici_1/Grafici_2 da rinominare nei radar (il tema
+# "Onboarding & Retention" nel report si chiama "Recruiting & Retention")
+_ETICHETTE_RADAR = {
+    "onboarding & retention": "Recruiting & Retention",
+    "retention & onboarding": "Recruiting & Retention",
+    "hr": "Recruiting & Retention",
 }
 
 
@@ -274,9 +283,10 @@ DIMENSIONI = ("Religione e credo", "Disabilità", "Generazioni ed età", "Etnia"
 def leggi_valori_grafici(source, nomi_foglio=("Grafici_1", "matrice_y", "Grafici_2")):
     """Legge un foglio 'largo' (Grafici_1: l'azienda del caso; Grafici_2: le
     aziende concorrenti + la riga 'Media settore') riga per azienda, con le
-    etichette di colonna cosi' come compaiono nel foglio (non canonicalizzate):
-    serve per i radar, che devono rispecchiare esattamente le etichette del
-    file sorgente (es. 'Onboarding & Retention', non 'HR').
+    etichette di colonna cosi' come compaiono nel foglio (non canonicalizzate,
+    es. 'Supply Chain' resta 'Supply Chain'): servono per i radar. Unica
+    eccezione: 'Onboarding & Retention' diventa 'Recruiting & Retention'
+    (vedi _ETICHETTE_RADAR).
 
     nomi_foglio seleziona il foglio da leggere (in ordine di preferenza);
     passa ("Grafici_2",) per leggere esplicitamente il benchmark di settore.
@@ -302,7 +312,7 @@ def leggi_valori_grafici(source, nomi_foglio=("Grafici_1", "matrice_y", "Grafici
             col_azienda = c
             continue
         if n in tema_lut:
-            colonne.append((c, str(val).strip(), "tema"))
+            colonne.append((c, _ETICHETTE_RADAR.get(n, str(val).strip()), "tema"))
         elif n in dim_lut:
             colonne.append((c, str(val).strip(), "dimensione"))
 

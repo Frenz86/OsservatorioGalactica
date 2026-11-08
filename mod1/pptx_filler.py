@@ -16,30 +16,60 @@ Gestisce in modo robusto:
 import io
 import math
 import re
-import textwrap
 import unicodedata
+from pathlib import Path
+
 from openpyxl import load_workbook, Workbook
 from openpyxl.styles import Font, PatternFill
 from PIL import Image
 from pptx import Presentation
+from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE_TYPE
-from pptx.util import Pt
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.oxml.ns import qn
+from pptx.util import Cm, Emu, Pt
 
-# backend headless per generare il radar anche senza display
+# backend headless: radar e sunburst sono disegnati con matplotlib
 try:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as _plt
+    from matplotlib import font_manager as _fm
+    from matplotlib.patches import Wedge as _Wedge
     _HAS_MPL = True
-except Exception:                       # matplotlib assente -> radar saltato
+except Exception:                       # matplotlib assente -> grafici saltati
     _HAS_MPL = False
 
-# plotly + kaleido per il sunburst (kaleido serve per esportare in PNG statico)
-try:
-    import plotly.graph_objects as _go
-    _HAS_PLOTLY = True
-except Exception:                       # plotly/kaleido assenti -> sunburst saltato
-    _HAS_PLOTLY = False
+# --- font della grafica Galactica -----------------------------------------
+# Raleway (licenza OFL) e' incluso nel repo e registrato in matplotlib: cosi'
+# i grafici escono in Raleway su qualsiasi server, anche senza il font
+# installato nel sistema. Le tabelle native PowerPoint usano lo stesso nome
+# font e lo prendono dal PC di chi apre il file.
+FONT = "Raleway"
+_FONT_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+
+
+def _registra_font():
+    """Registra i TTF di assets/fonts in matplotlib. Ritorna la lista di
+    famiglie da usare (Raleway se presente, poi il fallback di matplotlib)."""
+    if not _HAS_MPL:
+        return []
+    trovato = False
+    for ttf in sorted(_FONT_DIR.glob("*.ttf")):
+        try:
+            _fm.fontManager.addfont(str(ttf))
+            trovato = True
+        except Exception:
+            pass
+    return [FONT, "DejaVu Sans"] if trovato else ["DejaVu Sans"]
+
+
+_FONT_FAMILY = _registra_font()
+
+# i PNG dei grafici portano la propria risoluzione: in slide vengono inseriti
+# alla dimensione fisica prevista dalla grafica (vedi _swap_shape_with_image)
+_DPI = 300
+_CM = 1 / 2.54                          # pollici per centimetro
 
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 
@@ -167,6 +197,81 @@ def _build_details(n_resp, area_scores, sub_scores, scala,
                       "nome_livello": _lv_nome(macro)}
     return {"n_rispondenti": n_resp, "aree": aree, "sottogruppi": sottogruppi,
             "panoramica": panoramica, "per_rispondente": per_rispondente or []}
+
+
+# ------------------------------------------------- slide "Sintesi" (forza/deboli)
+SINTESI_N = 3                           # sottogruppi per tabella
+
+# grafica Galactica (PDF "Report in grafica"): titolo viola / rosa, righe
+# alternate lilla 1 / lilla 2, numeri in grassetto bianco su fondo del titolo
+SINTESI_TABELLE = {
+    "forza": ("PUNTI DI FORZA", "7D4199"),
+    "rafforzare": ("AREE DA RAFFORZARE", "E73E97"),
+}
+LILLA = ("F0E8EE", "DFCDDC")            # righe alternate delle tabelle
+
+
+def _it(v, dec=2):
+    """Numero in formato italiano (virgola decimale)."""
+    return f"{v:.{dec}f}".replace(".", ",")
+
+
+def _frase(nome):
+    """'Brand, Comunicazione e Rappresentazione' -> 'Brand, comunicazione e rappresentazione'."""
+    nome = str(nome).strip()
+    return nome[:1].upper() + nome[1:].lower()
+
+
+def _sintesi(details):
+    """{'forza': [sottogruppi col punteggio piu' alto], 'rafforzare': [piu'
+    basso]}: SINTESI_N per lista, a parita' di punteggio in ordine di nome."""
+    subs = [s for s in (details or {}).get("sottogruppi", []) if s.get("score") is not None]
+    forza = sorted(subs, key=lambda s: (-s["score"], s["nome"]))[:SINTESI_N]
+    rafforzare = sorted(subs, key=lambda s: (s["score"], s["nome"]))[:SINTESI_N]
+    return {"forza": forza, "rafforzare": rafforzare}
+
+
+def _sintesi_mapping(details):
+    """Segnaposto testuali della slide Sintesi:
+    {{sintesi.forza1.nome}} / {{sintesi.forza1.punteggio}} ... e
+    {{sintesi.rafforzare1.nome}} / {{sintesi.rafforzare1.punteggio}} ..."""
+    out = {}
+    for tipo, subs in _sintesi(details).items():
+        for i, s in enumerate(subs, 1):
+            out[f"sintesi.{tipo}{i}.nome"] = _frase(s["nome"])
+            out[f"sintesi.{tipo}{i}.punteggio"] = _it(s["score"])
+    return out
+
+
+def _tabelle_sintesi(details):
+    """Tabelle native della slide Sintesi, per i marcatori
+    {{sintesi.tabella_forza}} e {{sintesi.tabella_rafforzare}}."""
+    tabelle = {}
+    for tipo, subs in _sintesi(details).items():
+        if not subs:
+            continue
+        titolo, colore = SINTESI_TABELLE[tipo]
+        tabelle[f"sintesi.tabella_{tipo}"] = {
+            "headers": [titolo, ""],
+            "merge_header": True,
+            "rows": [[_frase(s["nome"]), _it(s["score"])] for s in subs],
+            "size_cm": (13.49, 7.11),
+            "col_widths_cm": [11.0, 2.49],
+            "font": FONT,
+            "header_fill": colore,
+            "header_font": {"size": 18, "bold": True, "color": "FFFFFF", "caps": True},
+            "body_font": {"size": 16, "color": "000000"},
+            "row_colors": [LILLA[i % 2] for i in range(len(subs))],
+            # "Font numeri: raleway grassetto bianco 16": il bianco e' leggibile
+            # solo su fondo scuro, quindi la colonna punteggio prende il colore
+            # del titolo
+            "col_fill": {1: colore},
+            "col_font": {1: {"size": 16, "bold": True, "color": "FFFFFF"}},
+            "col_align": {1: "center"},
+            "border": "FFFFFF",
+            "body_anchor": "middle",
+        }
+    return tabelle
 
 
 def build_calc_workbook(details):
@@ -377,6 +482,7 @@ def mapping_from_qualtrics(input_wb, mapping_xlsx):
     ]
     details = _build_details(n_resp, area_scores, sub_scores, scala,
                              nome_by_id, sub_area_nome, per_rispondente)
+    mapping.update(_sintesi_mapping(details))
     return mapping, details
 
 
@@ -574,6 +680,7 @@ def mapping_from_raw(raw_wb, mapping_xlsx):
 
     details = _build_details(len(resp_rows), area_scores, sub_scores, scala,
                              nome_by_id, sub_area_nome, per_rispondente)
+    mapping.update(_sintesi_mapping(details))
     return mapping, details
 
 
@@ -724,13 +831,48 @@ def _replace_in_text_frame(tf, mapping, used, unresolved):
 
 
 # --------------------------------------------------------- radar dinamico
-ORANGE_HEX = "#E86A17"
 DARK_HEX = "#1A1A1A"
+GRID_HEX = "#D9D9D9"
 RADAR_RE = re.compile(r"\{\{\s*radar\.aree\s*\}\}")
+
+# slide "Livello generale di maturità" (PDF "Report in grafica", pag. 1)
+RADAR_AREE = {
+    "size_cm": (14.15, 12.55),          # larghezza x altezza in slide
+    "cornice": "#7D4199",
+    "interno": "#93358F",
+    "font_pt": 12,
+}
+
+
+def _png(fig):
+    """PNG alla dimensione esatta della figura (niente bbox 'tight': i cm
+    sono quelli della grafica), con la risoluzione scritta nei metadati."""
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=_DPI, transparent=True)
+    _plt.close(fig)
+    buf.seek(0)
+    return buf
+
+
+def _scosta(ax, dx_pt, dy_pt):
+    """Trasformazione dati + scostamento in punti (etichette staccate dal punto)."""
+    from matplotlib.transforms import offset_copy
+    return offset_copy(ax.transData, fig=ax.figure, x=dx_pt, y=dy_pt, units="points")
+
+
+def _allinea(dx, dy, soglia=0.2):
+    """ha/va di un'etichetta posta nella direzione (dx, dy) rispetto al punto."""
+    ha = "left" if dx > soglia else "right" if dx < -soglia else "center"
+    va = "bottom" if dy > soglia else "top" if dy < -soglia else "center"
+    return ha, va
 
 
 def _radar_image(scores):
-    """scores: [(label, valore 0..4), ...]. Ritorna BytesIO di un PNG radar."""
+    """scores: [(label, valore 0..4), ...]. PNG del radar delle 4 aree nei
+    colori e alle misure della slide 'Livello generale di maturità'."""
+    st = RADAR_AREE
+    w_cm, h_cm = st["size_cm"]
+    fs = st["font_pt"]
     labels = [s[0] for s in scores]
     vals = [min(s[1], 4) for s in scores]
     n = len(labels)
@@ -738,62 +880,81 @@ def _radar_image(scores):
     angles_c = angles + angles[:1]
     values_c = vals + vals[:1]
 
-    fig = _plt.figure(figsize=(6, 6), dpi=150)
-    ax = fig.add_subplot(111, polar=True)
-    ax.set_theta_offset(math.pi / 2)
-    ax.set_theta_direction(-1)
-    ax.set_ylim(0, 4)
-    ax.set_yticks([1, 2, 3, 4])
-    ax.set_yticklabels(["1", "2", "3", "4"], fontsize=9, color="#999999")
-    ax.set_xticks(angles)
-    ax.set_xticklabels(labels, fontsize=12, fontweight="bold", color=DARK_HEX)
-    ax.tick_params(axis="x", pad=16)
-    ax.plot(angles_c, values_c, color=ORANGE_HEX, linewidth=2.2)
-    ax.fill(angles_c, values_c, color=ORANGE_HEX, alpha=0.22)
-    ax.scatter(angles, vals, color=ORANGE_HEX, s=35, zorder=5)
-    for ang, val in zip(angles, vals):
-        ax.text(ang, val + 0.28, str(val), color=ORANGE_HEX,
-                fontsize=10, fontweight="bold", ha="center", va="center")
-    ax.spines["polar"].set_color("#CCCCCC")
-    ax.grid(color="#DDDDDD")
+    # raggio massimo che lascia spazio alle etichette delle aree (misurate)
+    stacco_pt = 22                                  # etichetta staccata dal cerchio
+    oltre_x = oltre_y = 0.0                         # pt oltre il raggio
+    for ang, lab in zip(angles, labels):
+        dx, dy = math.sin(ang), math.cos(ang)
+        larg, alt = _larghezza_pt(lab, fs, bold=True), fs * 1.3
+        oltre_x = max(oltre_x, stacco_pt + larg if abs(dx) > 0.2 else larg / 2)
+        oltre_y = max(oltre_y, stacco_pt + alt if abs(dy) > 0.2 else alt / 2)
+    pt_cm = 2.54 / 72
+    r_cm = min(w_cm / 2 - oltre_x * pt_cm, h_cm / 2 - oltre_y * pt_cm) - 0.15
 
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", transparent=True, bbox_inches="tight", pad_inches=0.2)
-    _plt.close(fig)
-    buf.seek(0)
-    return buf
+    with _plt.rc_context({"font.family": _FONT_FAMILY}):
+        fig = _plt.figure(figsize=(w_cm * _CM, h_cm * _CM))
+        ax = fig.add_axes([(w_cm / 2 - r_cm) / w_cm, (h_cm / 2 - r_cm) / h_cm,
+                           2 * r_cm / w_cm, 2 * r_cm / h_cm], polar=True)
+        ax.set_theta_offset(math.pi / 2)            # prima area in alto
+        ax.set_theta_direction(-1)                  # poi in senso orario
+        ax.set_ylim(0, 4)
+        ax.set_xticks(angles)
+        ax.set_xticklabels([])
+        ax.set_yticks([1, 2, 3, 4])
+        ax.set_yticklabels(["1", "2", "3", "4"], fontsize=fs, color="#808080")
+        ax.set_rlabel_position(45)
+        for t in ax.get_yticklabels():
+            t.set_bbox(dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.85))
+        ax.spines["polar"].set_color("#CCCCCC")
+        ax.grid(color=GRID_HEX, linewidth=0.8)
+        ax.set_axisbelow("line")                    # griglia sopra il riempimento
+
+        ax.fill(angles_c, values_c, color=st["interno"], zorder=1)
+        ax.plot(angles_c, values_c, color=st["cornice"], linewidth=2.2, zorder=3,
+                clip_on=False)
+        ax.scatter(angles, vals, color=st["cornice"], s=30, zorder=4, clip_on=False)
+
+        for ang, val, lab in zip(angles, vals, labels):
+            # direzione a schermo dell'asse (0 = alto, senso orario)
+            dx, dy = math.sin(ang), math.cos(ang)
+            ha, va = _allinea(dx, dy)
+            ax.text(ang, val, str(val), color=st["cornice"], fontsize=fs,
+                    fontweight="bold", ha=ha, va=va, zorder=5,
+                    transform=_scosta(ax, 7 * dx, 7 * dy))
+            ax.text(ang, 4, lab, color=DARK_HEX, fontsize=fs, fontweight="bold",
+                    ha=ha, va=va, clip_on=False,
+                    transform=_scosta(ax, stacco_pt * dx, stacco_pt * dy))
+        return _png(fig)
 
 
 SUNBURST_RE = re.compile(r"\{\{\s*sunburst\.aree\s*\}\}")
 
 # prefissi di segnaposto "non testuali": marcatori immagine/tabella dinamici
-# (radar/sunburst gestiti qui sotto; matrice/descrizioni sono i marcatori
+# (radar/sunburst/sintesi gestiti qui; matrice/descrizioni sono i marcatori
 # generici popolati da 'immagini_extra'/'tabelle_extra' in fill_pptx). Usati
 # per escluderli dal conteggio segnaposto testuali di extract_placeholders e
 # per svuotarli senza lasciare graffe quando la chiamata non fornisce dati.
-_SPECIAL_PREFIXES = ("radar", "sunburst", "matrice", "descrizioni")
+# Attenzione: "sintesi.tabella" e non "sintesi", perche' {{sintesi.forza1.nome}}
+# & co. sono segnaposto testuali normali.
+_SPECIAL_PREFIXES = ("radar", "sunburst", "matrice", "descrizioni", "sintesi.tabella")
 
-# colori per area (anello interno pieno, anello esterno schiarito)
-_AREA_COLORS = {
-    "strategia": "#E86A17",
-    "cultura": "#2E86AB",
-    "processi": "#6B4E9C",
-    "mercato": "#3F9C6D",
+# slide "Sintesi" col sunburst (PDF "Report in grafica", pag. 2): per ogni area
+# (colore pieno anello interno, colore chiaro anello esterno)
+SUNBURST = {
+    "size_cm": 15.55,                   # quadrato
+    "colori": {
+        "strategia": ("#F78F1E", "#F7CAAD"),     # arancio / arancio chiaro
+        "cultura": ("#2E86AB", "#B5D3E1"),       # blu scuro / blu chiaro
+        "processi": ("#7D4199", "#CAC0DC"),      # viola / viola chiaro
+        "mercato": ("#E73E97", "#FFE3F8"),       # rosa / rosa chiaro
+    },
+    "font_centro_pt": 13,               # Raleway grassetto bianco maiuscolo
+    "font_esterno_pt": 7,               # Raleway maiuscolo nero
 }
 
 # parole da ignorare nella sigla dei sottogruppi (es. "Strategia e Pianificazione" -> "SP")
 _SIGLA_STOPWORDS = {"e", "di", "d", "del", "della", "dei", "delle", "il", "lo",
                     "la", "i", "gli", "le", "a", "al", "con", "per"}
-
-
-def _lighten(hex_color, amount=0.5):
-    """Schiarisce un colore esadecimale verso il bianco (amount 0..1)."""
-    hex_color = hex_color.lstrip("#")
-    r, g, b = (int(hex_color[i:i + 2], 16) for i in (0, 2, 4))
-    r = round(r + (255 - r) * amount)
-    g = round(g + (255 - g) * amount)
-    b = round(b + (255 - b) * amount)
-    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 def _sigla(nome):
@@ -804,19 +965,32 @@ def _sigla(nome):
     return "".join(lettere) or str(nome)[:2].upper()
 
 
-def _wrap_label(text, width=13):
-    """Spezza un'etichetta lunga su più righe (<br>) per farla stare negli
-    spicchi stretti del sunburst."""
-    return "<br>".join(textwrap.wrap(str(text), width=width, break_long_words=False))
+def _larghezza_pt(testo, size, bold=False):
+    """Larghezza (pt) di una riga di testo nel font dei grafici."""
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.textpath import TextPath
+    prop = FontProperties(family=_FONT_FAMILY, weight="bold" if bold else "normal")
+    return TextPath((0, 0), testo, size=size, prop=prop).get_extents().width
+
+
+def _a_capo(testo, max_pt, size, bold=False):
+    """Va a capo fra le parole perche' nessuna riga superi max_pt."""
+    righe = []
+    for parola in str(testo).split():
+        if righe and _larghezza_pt(righe[-1] + " " + parola, size, bold) <= max_pt:
+            righe[-1] += " " + parola
+        else:
+            righe.append(parola)
+    return "\n".join(righe)
 
 
 def _sunburst_image(details):
-    """Sunburst (Plotly) a due livelli dai dati di 'details' (vedi
-    _build_details): anello interno = le 4 macro-aree, esterno = i loro
-    sottogruppi. L'ampiezza di ogni spicchio è proporzionale al punteggio
-    (branchvalues='total': l'area vale la somma dei suoi sottogruppi).
-    Ritorna BytesIO PNG, None se mancano i dati o plotly/kaleido non ci sono."""
-    if not _HAS_PLOTLY:
+    """Sunburst a due anelli dai dati di 'details' (vedi _build_details):
+    interno = le 4 macro-aree, esterno = i loro sottogruppi. L'ampiezza di
+    ogni spicchio e' proporzionale al punteggio (l'area vale la somma dei
+    suoi sottogruppi). Parte dalle ore 3 in senso antiorario, nell'ordine di
+    AREA_ORDER. Ritorna BytesIO PNG, None se mancano i dati."""
+    if not _HAS_MPL:
         return None
     aree = [a for aid in AREA_ORDER for a in details.get("aree", []) if a["id"] == aid]
     if not aree:
@@ -825,96 +999,243 @@ def _sunburst_image(details):
     for s in details.get("sottogruppi", []):
         sub_by_area.setdefault(s["area"], []).append(s)
 
-    ids, labels, parents, values = [], [], [], []
-    colors, text, font_sizes, font_colors = [], [], [], []
+    st = SUNBURST
+    lato = st["size_cm"]
+    r_out = lato / 2 - 0.1
+    r_in = r_out * 0.5
+    fs_c, fs_e = st["font_centro_pt"], st["font_esterno_pt"]
+    # lunghezza massima di una riga radiale: spessore dell'anello meno i margini
+    max_riga_pt = (r_out - r_in - 0.5) * _CM * 72
+
+    blocchi = []                                    # (area, [(sub, score)], valore)
     for a in aree:
         subs = sub_by_area.get(a["nome"], [])
-        area_score = max(0.0, a["score"])
         sub_scores = [max(0.0, s["score"]) for s in subs]
-        area_value = sum(sub_scores) if sub_scores else area_score
-        color = _AREA_COLORS.get(a["id"], ORANGE_HEX)
+        valore = sum(sub_scores) if sub_scores else max(0.0, a["score"])
+        blocchi.append((a, list(zip(subs, sub_scores)), valore))
+    totale = sum(v for _, _, v in blocchi) or 1.0
 
-        ids.append(a["id"]); labels.append(a["nome"]); parents.append("")
-        values.append(area_value); colors.append(color)
-        text.append(f"{a['nome']}<br>{area_score:.2f}")
-        font_sizes.append(15); font_colors.append("white")
+    with _plt.rc_context({"font.family": _FONT_FAMILY}):
+        fig = _plt.figure(figsize=(lato * _CM, lato * _CM))
+        ax = fig.add_axes([0, 0, 1, 1])
+        ax.set_xlim(-lato / 2, lato / 2)
+        ax.set_ylim(-lato / 2, lato / 2)
+        ax.set_aspect("equal")
+        ax.axis("off")
 
-        for s, sc in zip(subs, sub_scores):
-            nome = s["nome"].upper()
-            ids.append(s["id"]); labels.append(nome); parents.append(a["id"])
-            values.append(sc); colors.append(_lighten(color))
-            text.append(f"{_wrap_label(nome)}<br>{sc:.2f}")
-            font_sizes.append(10); font_colors.append(DARK_HEX)
+        theta = 0.0
+        for a, subs, valore in blocchi:
+            pieno, chiaro = st["colori"].get(a["id"], ("#7D4199", "#CAC0DC"))
+            ampiezza = valore / totale * 360
+            ax.add_patch(_Wedge((0, 0), r_in, theta, theta + ampiezza,
+                                facecolor=pieno, edgecolor="white", linewidth=1.5))
+            mid = math.radians(theta + ampiezza / 2)
+            rc = r_in * 0.56
+            ax.text(rc * math.cos(mid), rc * math.sin(mid),
+                    f"{a['nome'].upper()}\n{a['score']:.2f}",
+                    ha="center", va="center", multialignment="center",
+                    fontsize=fs_c, fontweight="bold", color="white", linespacing=1.1)
 
-    fig = _go.Figure(_go.Sunburst(
-        ids=ids, labels=labels, parents=parents, values=values,
-        branchvalues="total", sort=False,
-        marker=dict(colors=colors, line=dict(color="white", width=2)),
-        text=text, textinfo="text",
-        textfont=dict(size=font_sizes, color=font_colors,
-                      family="Calibri, Arial, sans-serif"),
-        insidetextorientation="radial",
-    ))
-    fig.update_layout(
-        margin=dict(t=10, l=10, r=10, b=10),
-        paper_bgcolor="rgba(0,0,0,0)",
-        width=900, height=900,
-    )
-    buf = io.BytesIO()
-    fig.write_image(buf, format="png", scale=2)
-    buf.seek(0)
-    return buf
+            t = theta
+            for s, sc in subs:
+                amp = sc / totale * 360
+                ax.add_patch(_Wedge((0, 0), r_out, t, t + amp, width=r_out - r_in,
+                                    facecolor=chiaro, edgecolor="white", linewidth=1.5))
+                m = (t + amp / 2) % 360
+                rot = m if m <= 90 or m > 270 else m - 180   # testo mai capovolto
+                rm = (r_in + r_out) / 2
+                testo = _a_capo(s["nome"].upper(), max_riga_pt, fs_e) + f"\n{sc:.2f}"
+                ax.text(rm * math.cos(math.radians(m)), rm * math.sin(math.radians(m)),
+                        testo, rotation=rot, rotation_mode="anchor",
+                        ha="center", va="center", multialignment="center",
+                        fontsize=fs_e, color="black", linespacing=1.15)
+                t += amp
+            theta += ampiezza
+        return _png(fig)
+
+
+def _dimensione_fisica(img):
+    """(larghezza, altezza) in EMU se il PNG dichiara la propria risoluzione
+    (i grafici generati qui la scrivono sempre), altrimenti None."""
+    img.seek(0)
+    with Image.open(img) as im:
+        iw, ih = im.size
+        dpi = im.info.get("dpi")
+    img.seek(0)
+    if not dpi or not dpi[0] or not dpi[1]:
+        return None
+    return Emu(round(iw / float(dpi[0]) * 914400)), Emu(round(ih / float(dpi[1]) * 914400))
 
 
 def _swap_shape_with_image(shape, slide, img):
-    """Rimuove 'shape' (un segnaposto testuale) e inserisce 'img' (BytesIO
-    PNG) centrata nello stesso ingombro, preservando le proporzioni originali
-    dell'immagine (adattamento 'contain': niente distorsione ne' ritaglio).
-    Radar/sunburst sono quadrati quindi il comportamento e' invariato; serve
-    per immagini non quadrate come il grafico della matrice di trasparenza."""
+    """Rimuove 'shape' (un segnaposto testuale) e inserisce 'img' (BytesIO PNG).
+
+    - PNG con risoluzione nei metadati (tutti i grafici generati da
+      mod1/mod2): inserito alla sua dimensione fisica, cioe' quella prevista
+      dalla grafica, con l'angolo in alto a sinistra nella posizione del
+      segnaposto. Cosi' anche i corpi del testo (pt) restano quelli previsti,
+      qualunque sia la misura del riquadro segnaposto.
+    - altrimenti: centrata nel riquadro del segnaposto, adattata senza
+      distorsione ne' ritaglio (comportamento storico)."""
     l, t, w, h = shape.left, shape.top, shape.width, shape.height
     shape._element.getparent().remove(shape._element)
 
-    img.seek(0)
-    iw, ih = Image.open(img).size
-    img.seek(0)
-    if iw / ih > w / h:                 # immagine più "larga" del box: vincola la larghezza
-        pic_w, pic_h = w, round(w * ih / iw)
-    else:                               # vincola l'altezza
-        pic_h, pic_w = h, round(h * iw / ih)
-    left = l + (w - pic_w) // 2
-    top = t + (h - pic_h) // 2
+    fisica = _dimensione_fisica(img)
+    if fisica:
+        pic_w, pic_h = fisica
+        left, top = l, t
+    else:
+        iw, ih = Image.open(img).size
+        img.seek(0)
+        if iw / ih > w / h:             # immagine più "larga" del box: vincola la larghezza
+            pic_w, pic_h = w, round(w * ih / iw)
+        else:                           # vincola l'altezza
+            pic_h, pic_w = h, round(h * iw / ih)
+        left = l + (w - pic_w) // 2
+        top = t + (h - pic_h) // 2
     slide.shapes.add_picture(img, left, top, pic_w, pic_h)
 
 
+# ------------------------------------------------------------ tabelle native
+_ALLINEA = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}
+_ANCORA = {"top": MSO_ANCHOR.TOP, "middle": MSO_ANCHOR.MIDDLE, "bottom": MSO_ANCHOR.BOTTOM}
+
+
+def _rgb(colore):
+    """RGBColor da RGBColor / 'RRGGBB' / '#RRGGBB' (None resta None)."""
+    if colore is None or isinstance(colore, RGBColor):
+        return colore
+    return RGBColor.from_string(str(colore).lstrip("#").upper())
+
+
+def _bordi_cella(cell, colore, spessore_pt=1.0):
+    """Imposta i 4 bordi della cella (lnL/lnR/lnT/lnB, in testa a tcPr come
+    vuole lo schema, prima del riempimento)."""
+    from pptx.oxml.xmlchemy import OxmlElement
+    tcPr = cell._tc.get_or_add_tcPr()
+    tags = ("a:lnL", "a:lnR", "a:lnT", "a:lnB")
+    for tag in tags:
+        for vecchio in tcPr.findall(qn(tag)):
+            tcPr.remove(vecchio)
+    for i, tag in enumerate(tags):
+        ln = OxmlElement(tag)
+        ln.set("w", str(int(Pt(spessore_pt))))
+        ln.set("cap", "flat")
+        ln.set("cmpd", "sng")
+        ln.set("algn", "ctr")
+        fill = OxmlElement("a:solidFill")
+        clr = OxmlElement("a:srgbClr")
+        clr.set("val", str(_rgb(colore)))
+        fill.append(clr)
+        ln.append(fill)
+        dash = OxmlElement("a:prstDash")
+        dash.set("val", "solid")
+        ln.append(dash)
+        tcPr.insert(i, ln)
+
+
+def _scrivi_cella(cell, testo, font, stile, allinea=None, ancora=None, riempimento=None):
+    cell.text = "" if testo is None else str(testo)
+    cell.text_frame.word_wrap = True
+    for p in cell.text_frame.paragraphs:
+        if allinea is not None:
+            p.alignment = allinea
+        targets = [p.font] + [r.font for r in p.runs]
+        for f in targets:
+            if font:
+                f.name = font
+            if stile.get("size"):
+                f.size = Pt(stile["size"])
+            if "bold" in stile:
+                f.bold = stile["bold"]
+            if stile.get("color"):
+                f.color.rgb = _rgb(stile["color"])
+    if ancora is not None:
+        cell.vertical_anchor = ancora
+    if riempimento is not None:
+        cell.fill.solid()
+        cell.fill.fore_color.rgb = _rgb(riempimento)
+
+
 def _swap_shape_with_table(shape, slide, spec):
-    """Rimuove 'shape' e inserisce al suo posto una tabella PowerPoint nativa
-    nello stesso ingombro. 'spec': {"headers": [...], "rows": [[...], ...],
-    "row_colors": [RGBColor|None, ...] (opzionale, una voce per riga dati)}."""
-    headers = spec["headers"]
+    """Rimuove 'shape' e inserisce al suo posto una tabella PowerPoint nativa.
+
+    'spec' (solo 'rows' e' obbligatoria):
+      headers        intestazioni; None = tabella senza riga di intestazione
+      rows           [[valore, ...], ...]
+      row_colors     riempimento per riga dati (RGBColor / 'RRGGBB' / None)
+      size_cm        (larghezza, altezza): misura fissa della grafica, con
+                     l'angolo in alto a sinistra sul segnaposto; senza, la
+                     tabella occupa il riquadro del segnaposto
+      col_widths_cm  larghezze relative delle colonne (riscalate sul totale)
+      header_height_cm  altezza della riga di intestazione (le righe dati si
+                     dividono il resto); senza, righe tutte uguali
+      font           nome del font di tutte le celle
+      header_fill / header_font / merge_header
+                     intestazione: colore, {size, bold, color, caps}, e se
+                     unire le celle in un'unica barra
+      body_font      {size, bold, color} delle righe dati
+      col_fill / col_font / col_align
+                     {indice colonna: ...} per le righe dati
+      body_anchor    'top' / 'middle' / 'bottom'
+      border         colore di tutti i bordi delle celle
+    """
+    headers = spec.get("headers")
     rows = spec["rows"]
     row_colors = spec.get("row_colors") or [None] * len(rows)
+    font = spec.get("font")
+    h_font = {"size": 10, "bold": True, **(spec.get("header_font") or {})}
+    b_font = {"size": 9, **(spec.get("body_font") or {})}
+    col_fill = spec.get("col_fill") or {}
+    col_font = spec.get("col_font") or {}
+    col_align = spec.get("col_align") or {}
+    ancora = _ANCORA.get(spec.get("body_anchor"))
+
     l, t, w, h = shape.left, shape.top, shape.width, shape.height
+    if spec.get("size_cm"):
+        w, h = Cm(spec["size_cm"][0]), Cm(spec["size_cm"][1])
     shape._element.getparent().remove(shape._element)
 
-    gt = slide.shapes.add_table(len(rows) + 1, len(headers), l, t, w, h).table
-    for j, testo in enumerate(headers):
-        cell = gt.cell(0, j)
-        cell.text = str(testo)
-        for p in cell.text_frame.paragraphs:
-            p.font.bold = True
-            p.font.size = Pt(10)
-    for i, riga in enumerate(rows, start=1):
-        colore = row_colors[i - 1] if i - 1 < len(row_colors) else None
-        for j, valore in enumerate(riga):
-            cell = gt.cell(i, j)
-            cell.text_frame.word_wrap = True
-            cell.text = "" if valore is None else str(valore)
-            for p in cell.text_frame.paragraphs:
-                p.font.size = Pt(9)
-            if colore is not None:
-                cell.fill.solid()
-                cell.fill.fore_color.rgb = colore
+    n_head = 1 if headers else 0
+    n_col = len(headers) if headers else max(len(r) for r in rows)
+    tbl = slide.shapes.add_table(len(rows) + n_head, n_col, l, t, w, h).table
+    tbl.first_row = bool(headers)
+    if spec.get("header_fill") or spec.get("border") or font:
+        tbl.horz_banding = False        # colori decisi qui, non dallo stile tabella
+
+    if spec.get("col_widths_cm"):
+        tot = sum(spec["col_widths_cm"])
+        for j, cw in enumerate(spec["col_widths_cm"][:n_col]):
+            tbl.columns[j].width = Emu(round(w * cw / tot))
+    if headers and spec.get("header_height_cm") and rows:
+        h_head = Cm(spec["header_height_cm"])
+        tbl.rows[0].height = h_head
+        for r in list(tbl.rows)[1:]:
+            r.height = Emu(round((h - h_head) / len(rows)))
+
+    if headers:
+        if spec.get("merge_header") and n_col > 1:
+            tbl.cell(0, 0).merge(tbl.cell(0, n_col - 1))
+        for j, testo in enumerate(headers):
+            testo = "" if testo is None else str(testo)
+            if h_font.get("caps"):
+                testo = testo.upper()
+            _scrivi_cella(tbl.cell(0, j), testo, font, h_font,
+                          ancora=MSO_ANCHOR.MIDDLE, riempimento=spec.get("header_fill"))
+
+    for i, riga in enumerate(rows):
+        colore = row_colors[i] if i < len(row_colors) else None
+        for j in range(n_col):
+            valore = riga[j] if j < len(riga) else ""
+            _scrivi_cella(tbl.cell(i + n_head, j), valore, font,
+                          {**b_font, **col_font.get(j, {})},
+                          allinea=_ALLINEA.get(col_align.get(j)), ancora=ancora,
+                          riempimento=col_fill.get(j, colore))
+
+    if spec.get("border"):
+        for r in range(len(rows) + n_head):
+            for c in range(n_col):
+                _bordi_cella(tbl.cell(r, c), spec["border"])
 
 
 def _install_dynamic_images(prs, mapping, details=None, immagini_extra=None):
@@ -1007,14 +1328,17 @@ def extract_placeholders(pptx):
 
 def fill_pptx(pptx, mapping, details=None, immagini_extra=None, tabelle_extra=None):
     """Compila il pptx. 'details' (opzionale) alimenta il grafico sunburst
-    macro/micro; senza, il marcatore {{sunburst.aree}} resta inalterato.
+    macro/micro e le tabelle {{sintesi.tabella_forza}} /
+    {{sintesi.tabella_rafforzare}}; senza, quei marcatori vengono svuotati.
     'immagini_extra'/'tabelle_extra' (opzionali) popolano marcatori generici
     aggiuntivi (vedi _install_dynamic_images/_install_dynamic_tables) — senza,
     quei marcatori vengono svuotati senza lasciare graffe residue.
     Ritorna (BytesIO, stats)."""
     prs = Presentation(pptx)
+    tabelle = _tabelle_sintesi(details) if details else {}
+    tabelle.update(tabelle_extra or {})
     _install_dynamic_images(prs, mapping, details, immagini_extra)  # prima le immagini
-    _install_dynamic_tables(prs, tabelle_extra)                     # poi le tabelle
+    _install_dynamic_tables(prs, tabelle)                           # poi le tabelle
     _clear_unresolved_special_markers(prs)      # infine, ripulisce i marcatori senza dati
     used, unresolved = set(), set()
     for tf in _iter_text_frames(prs):

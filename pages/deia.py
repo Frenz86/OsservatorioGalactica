@@ -25,34 +25,6 @@ from mod1.pptx_filler import (
 MAPPING_PATH = Path(__file__).resolve().parents[1] / "mod1" / "deia_mapping_GM.xlsx"
 
 
-@st.cache_resource
-def _avvia_kaleido():
-    """Tiene acceso un solo Chromium condiviso per gli export PNG via kaleido
-    (il sunburst): senza, ogni export riavvia il browser da zero (~5s); con il
-    server persistente costa ~0,2s dopo il primo avvio. st.cache_resource fa
-    sì che parta una sola volta per processo, non a ogni rerun."""
-    import shutil
-    import kaleido
-
-    chrome_path = (
-        shutil.which("chromium")
-        or shutil.which("chromium-browser")
-        or shutil.which("google-chrome")
-    )
-    if chrome_path:
-        # Streamlit Cloud: usa il Chromium di sistema (installato via packages.txt),
-        # le cui librerie condivise sono risolte da apt. Il Chrome standalone
-        # scaricato da kaleido si chiudeva subito per librerie mancanti sul
-        # container minimale di Streamlit Cloud.
-        kaleido.start_sync_server(path=chrome_path)
-    else:
-        kaleido.get_chrome_sync()  # sviluppo locale: scarica un Chrome dedicato
-        kaleido.start_sync_server()
-    return True
-
-
-_avvia_kaleido()
-
 st.title("📊 Compilatore PowerPoint DEIA")
 st.caption(
     "Carica il template e i risultati della survey. "

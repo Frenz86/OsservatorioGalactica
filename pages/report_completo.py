@@ -2,24 +2,23 @@
 """
 Pagina — Report completo DEIA (mod1 + mod2 in un unico PPTX).
 
-Orchestratore: chiama le funzioni già esistenti di mod1 (mapping aree/
-sottogruppi + radar 4 aree + sunburst) e mod2 (matrice di trasparenza a 10
-temi, 4 radar reporting/diversità azienda e media settore, descrizioni per
-punteggio) e le passa a fill_pptx (mod1/pptx_filler.py) tramite i parametri
-generici 'immagini_extra'/'tabelle_extra'. mod1 e mod2 restano indipendenti:
-non si importano a vicenda, questa pagina è l'unico punto che li unisce.
+Orchestratore: chiama mod1 (mapping aree/sottogruppi, radar 4 aree,
+sunburst, tabelle Sintesi) e mod2 (mod2/report_pptx.py: matrice di
+trasparenza, 4 radar di benchmark, legenda, descrizioni per punteggio) e
+passa i contenuti di mod2 a fill_pptx (mod1/pptx_filler.py) tramite i
+parametri generici 'immagini_extra'/'tabelle_extra'. mod1 e mod2 restano
+indipendenti: non si importano a vicenda, questa pagina è l'unico punto che
+li unisce. Grafici e tabelle seguono la grafica Galactica (Raleway, colori e
+misure del PDF "Report in grafica").
 
-Input: un template PPTX con segnaposto {{...}} (stile mod1/template_esempio.pptx,
-comprese le slide "PROFILO RADAR ESTERNO"/"MATRICE DI TRASPARENZA"/"DESCRIZIONI
-PER PUNTEGGIO") + un solo file export (01qualtrix_output_finale.xlsx: fogli
-Qualtrix_output/Grafici_1/Grafici_2).
+Input: un template PPTX con segnaposto {{...}} (vedi template_esempio.pptx e
+il README per l'elenco) + un solo file export (01qualtrix_output_finale.xlsx:
+fogli Qualtrix_output/Grafici_1/Grafici_2).
 """
 import io
 from pathlib import Path
 
-import pandas as pd
 import streamlit as st
-from pptx.dml.color import RGBColor
 
 from mod1.pptx_filler import (
     mapping_from_survey,
@@ -28,60 +27,10 @@ from mod1.pptx_filler import (
     build_calc_workbook,
 )
 from mod2 import deia_core as core
-from mod2.grafico import radar_figure, radar_png, matrice_chart_png
+from mod2.report_pptx import elementi_pptx
 
 MAPPING_PATH = Path(__file__).resolve().parents[1] / "mod1" / "deia_mapping_GM.xlsx"
 COMMENTI_PATH = Path(__file__).resolve().parents[1] / "mod2" / "Y_commenti_dinamici.xlsx"
-
-
-@st.cache_resource
-def _avvia_kaleido():
-    """Tiene acceso un solo Chromium condiviso per tutti gli export PNG via
-    kaleido (i 4 radar + il sunburst di mod1): senza, ogni fig.write_image()
-    riavvia il browser da zero (~5s l'uno); con il server persistente il primo
-    export costa ~2s e i successivi ~0,2s. st.cache_resource fa sì che il
-    server venga avviato una sola volta per processo, non a ogni rerun."""
-    import shutil
-    import kaleido
-
-    chrome_path = (
-        shutil.which("chromium")
-        or shutil.which("chromium-browser")
-        or shutil.which("google-chrome")
-    )
-    if chrome_path:
-        # Streamlit Cloud: usa il Chromium di sistema (installato via packages.txt),
-        # le cui librerie condivise sono risolte da apt. Il Chrome standalone
-        # scaricato da kaleido si chiudeva subito per librerie mancanti sul
-        # container minimale di Streamlit Cloud.
-        kaleido.start_sync_server(path=chrome_path)
-    else:
-        kaleido.get_chrome_sync()  # sviluppo locale: scarica un Chrome dedicato
-        kaleido.start_sync_server()
-    return True
-
-
-_avvia_kaleido()
-
-WASH_RGB = {
-    "Sovraesposizione": RGBColor.from_string("FCE7DC"),
-    "Allineamento virtuoso": RGBColor.from_string("E2EFDA"),
-    "Potenziale nascosto": RGBColor.from_string("FDF0CC"),
-    "Area fragile": RGBColor.from_string("ECECEB"),
-}
-
-
-def it(v, dec=2):
-    """Numero in formato italiano (virgola decimale)."""
-    if v is None:
-        return "n.d."
-    return f"{v:.{dec}f}".replace(".", ",")
-
-
-def livello_y(y):
-    if y is None:
-        return None
-    return max(1, min(4, int(round(y))))
 
 
 st.title("🧩 Report completo DEIA")
@@ -159,47 +108,7 @@ m2.metric("Caso reporting (Y)", azienda_y)
 n_escluse = len([d for d in dettaglio if d["inclusa"] != core.SI])
 m3.metric("Domande incluse nel calcolo", f"{len(dettaglio) - n_escluse}/{len(dettaglio)}")
 
-# --- immagini_extra: 4 radar esterni + grafico matrice ----------------------
-immagini_extra = {}
-
-per_azienda, temi_g, dim_g = core.leggi_valori_grafici(io.BytesIO(xlsx_bytes))
-valori_azienda = per_azienda.get(azienda_y, {})
-if valori_azienda and temi_g and dim_g:
-    immagini_extra["radar_reporting.azienda"] = radar_png(radar_figure(
-        temi_g, valori_azienda, f"{azienda_y.upper()}_REPORTING",
-        "#3a9d5d", "rgba(58,157,93,0.18)"))
-    immagini_extra["radar_diversita.azienda"] = radar_png(radar_figure(
-        dim_g, valori_azienda, f"{azienda_y.upper()}_DIVERSITA'",
-        "#d97a95", "rgba(217,122,149,0.18)"))
-
-per_settore, temi_s, dim_s = core.leggi_valori_grafici(
-    io.BytesIO(xlsx_bytes), nomi_foglio=("Grafici_2",))
-nome_media = next(
-    (a for a in per_settore if core.norm(a) == core.norm("Media settore")), None)
-valori_settore = per_settore.get(nome_media, {}) if nome_media else {}
-if valori_settore and temi_s and dim_s:
-    immagini_extra["radar_reporting.settore"] = radar_png(radar_figure(
-        temi_s, valori_settore, "MEDIA SETTORE_REPORTING",
-        "#5b7fa6", "rgba(91,127,166,0.18)"))
-    immagini_extra["radar_diversita.settore"] = radar_png(radar_figure(
-        dim_s, valori_settore, "MEDIA SETTORE_DIVERSITA'",
-        "#5b7fa6", "rgba(91,127,166,0.18)"))
-
-df_matrice = pd.DataFrame(righe)  # formato atteso da matrice_chart_png
-matrice_png = matrice_chart_png(df_matrice, core.SOGLIA, "light")
-if matrice_png is not None:
-    immagini_extra["matrice.grafico"] = matrice_png
-
-# --- tabelle_extra: matrice + descrizioni per punteggio ---------------------
-tabelle_extra = {
-    "matrice.tabella": {
-        "headers": ["Tema", "X praticata", "Y comunicata", "Quadrante"],
-        "rows": [[r["Tema"], it(r["X praticata"]), it(r["Y comunicata"]), r["Quadrante"]]
-                 for r in righe],
-        "row_colors": [WASH_RGB.get(r["Quadrante"]) for r in righe],
-    },
-}
-
+# --- contenuti mod2: 4 radar, grafico/tabella/legenda matrice, descrizioni ---
 commenti = {}
 if COMMENTI_PATH.exists():
     try:
@@ -207,16 +116,7 @@ if COMMENTI_PATH.exists():
     except core.ErroreInput:
         commenti = {}
 
-if commenti:
-    for indice, gruppo in ((1, righe[:5]), (2, righe[5:])):
-        tabelle_extra[f"descrizioni.tabella{indice}"] = {
-            "headers": ["Tema", "Punteggio", "Descrizione"],
-            "rows": [
-                [r["Tema"], it(r["Y comunicata"]),
-                 commenti.get((r["Tema"], livello_y(r["Y comunicata"])), "")]
-                for r in gruppo
-            ],
-        }
+immagini_extra, tabelle_extra = elementi_pptx(righe, xlsx_bytes, azienda_y, commenti)
 
 # --- diagnostica segnaposto --------------------------------------------------
 try:

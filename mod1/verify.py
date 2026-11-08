@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Verifica end-to-end della pipeline app (senza Streamlit)."""
+"""Verifica end-to-end della pipeline app (senza Streamlit).
+
+Dalla root del repo:  python mod1/verify.py
+"""
 import io
 import json
 import sys
@@ -11,11 +14,15 @@ try:
 except Exception:
     pass
 
+BASE = Path(__file__).resolve().parent          # mod1/
+ROOT = BASE.parent                              # root del repo (template, export)
+sys.path.insert(0, str(ROOT))                   # import mod1/mod2 anche da 'python mod1/verify.py'
+
 from pptx import Presentation
-from pptx.util import Inches, Pt
+from pptx.util import Cm, Inches, Pt
 from mod1.pptx_filler import load_mapping, extract_placeholders, fill_pptx
 
-BASE = Path(__file__).resolve().parent
+TEMPLATE = ROOT / "template_esempio.pptx"
 ok = True
 
 
@@ -65,12 +72,12 @@ mapping2 = load_mapping(BASE / "deia_mapping_GM.xlsx", regenerate=True)
 check(mapping2 == mapping, "mapping rigenerato identico a quello pronto")
 
 print("== 3. Segnaposto nel template ==")
-ph = extract_placeholders(BASE / "template_esempio.pptx")
+ph = extract_placeholders(TEMPLATE)
 check(len(ph) == 35, f"35 segnaposto nel template (trovati {len(ph)})")
 check(ph == set(mapping), "i segnaposto del template coincidono col mapping")
 
 print("== 4. Compilazione del template ==")
-buf, stats = fill_pptx(BASE / "template_esempio.pptx", mapping)
+buf, stats = fill_pptx(TEMPLATE, mapping)
 check(stats["n_non_risolti"] == 0, f"0 segnaposto non risolti (={stats['n_non_risolti']})")
 check(stats["n_sostituiti"] == 35, f"35 segnaposto sostituiti (={stats['n_sostituiti']})")
 check(len(stats["inutilizzati"]) == 0, "0 voci di mapping inutilizzate")
@@ -185,6 +192,131 @@ b6, s6 = fill_pptx(_save(prs2), {})
 txt6 = all_text(Presentation(b6))
 check("{{" not in txt6,
       "senza 'immagini_extra'/'tabelle_extra' i marcatori generici sono rimossi senza lasciare graffe")
+
+print("== 10. Sintesi: punti di forza / aree da rafforzare ==")
+from mod1.pptx_filler import _sintesi_mapping, _rgb
+
+det_s = {"aree": fake_details["aree"], "sottogruppi": [
+    {"id": f"s{i}", "nome": nome, "area": "STRATEGIA", "score": sc}
+    for i, (nome, sc) in enumerate([
+        ("Brand, Comunicazione e Rappresentazione", 3.23), ("Governance e Leadership", 3.03),
+        ("Cultura e Comportamenti", 2.96), ("Innovazione, Ricerca e Sviluppo", 1.99),
+        ("Impatto Sociale e Posizionamento", 2.11), ("Misurazione e Impatto", 2.25),
+        ("Persone e Processi", 2.5)])]}
+ms = _sintesi_mapping(det_s)
+check(ms.get("sintesi.forza1.nome") == "Brand, comunicazione e rappresentazione"
+      and ms.get("sintesi.forza1.punteggio") == "3,23",
+      "sintesi.forza1 = 'Brand, comunicazione e rappresentazione' 3,23")
+check(ms.get("sintesi.forza3.nome") == "Cultura e comportamenti",
+      "sintesi.forza3 = 'Cultura e comportamenti'")
+check(ms.get("sintesi.rafforzare1.nome") == "Innovazione, ricerca e sviluppo"
+      and ms.get("sintesi.rafforzare1.punteggio") == "1,99",
+      "sintesi.rafforzare1 = 'Innovazione, ricerca e sviluppo' 1,99 (il più basso)")
+check(ms.get("sintesi.rafforzare3.punteggio") == "2,25", "sintesi.rafforzare3 = 2,25")
+
+prs = Presentation()
+sl = prs.slides.add_slide(prs.slide_layouts[6])
+sl.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(1)).text_frame.text = "{{sintesi.tabella_forza}}"
+sl.shapes.add_textbox(Inches(6), Inches(1), Inches(3), Inches(1)).text_frame.text = "{{sintesi.forza2.nome}}"
+b7, s7 = fill_pptx(_save(prs), ms, details=det_s)
+p7 = Presentation(b7)
+t7 = [sh for sh in p7.slides[0].shapes if sh.has_table]
+check(len(t7) == 1, "{{sintesi.tabella_forza}} sostituito con una tabella")
+if t7:
+    gf = t7[0]
+    t = gf.table
+    check(t.cell(0, 0).text == "PUNTI DI FORZA" and t.cell(0, 0).is_merge_origin,
+          "intestazione 'PUNTI DI FORZA' unita su tutta la tabella")
+    check(abs(gf.width - Cm(13.49)) < Cm(0.02) and abs(gf.height - Cm(7.11)) < Cm(0.02),
+          "tabella 13,49 x 7,11 cm")
+    check(t.cell(0, 0).fill.fore_color.rgb == _rgb("7D4199"), "titolo viola #7d4199")
+    check(t.cell(1, 0).fill.fore_color.rgb == _rgb("F0E8EE")
+          and t.cell(2, 0).fill.fore_color.rgb == _rgb("DFCDDC"), "righe alternate lilla 1 / lilla 2")
+    r0 = t.cell(1, 0).text_frame.paragraphs[0].runs[0].font
+    check(r0.name == "Raleway" and r0.size == Pt(16), "testo Raleway 16")
+    r1 = t.cell(1, 1).text_frame.paragraphs[0].runs[0].font
+    check(r1.bold and r1.color.rgb == _rgb("FFFFFF") and t.cell(1, 1).text == "3,23",
+          "punteggio in grassetto bianco: '3,23'")
+txt7 = all_text(p7)
+check("Governance e leadership" in txt7 and "{{" not in txt7, "segnaposto testuale sintesi sostituito")
+
+print("== 11. Grafici alla misura della grafica ==")
+prs = Presentation()
+sl = prs.slides.add_slide(prs.slide_layouts[6])
+sl.shapes.add_textbox(Cm(19.2), Cm(3.2), Cm(2), Cm(1)).text_frame.text = "{{radar.aree}}"
+b8, _ = fill_pptx(_save(prs), {"strategia.risultato": "3 - ORBITA", "cultura.risultato": "2 - ROTTA",
+                                "processi.risultato": "3 - ORBITA", "mercato.risultato": "2 - ROTTA"})
+pic = [sh for sh in Presentation(b8).slides[0].shapes if sh.shape_type == MSO_SHAPE_TYPE.PICTURE]
+check(len(pic) == 1 and abs(pic[0].width - Cm(14.15)) < Cm(0.02)
+      and abs(pic[0].height - Cm(12.55)) < Cm(0.02),
+      "radar aree 14,15 x 12,55 cm anche con un segnaposto più piccolo")
+check(bool(pic) and pic[0].left == Cm(19.2) and pic[0].top == Cm(3.2),
+      "radar con l'angolo in alto a sinistra sul segnaposto")
+
+print("== 12. Contenuti mod2 (matrice, radar, descrizioni) ==")
+from mod2 import deia_core as core
+from mod2.report_pptx import elementi_pptx
+from PIL import Image
+
+EXPORT = ROOT / "01qualtrix_output_finale.xlsx"
+check(core.CODICI.get("RR") == "Recruiting & Retention" and "HR" not in core.CODICI,
+      "tema HR rinominato RR 'Recruiting & Retention'")
+_, temi_g, _ = core.leggi_valori_grafici(EXPORT)
+check("Recruiting & Retention" in temi_g and "Onboarding & Retention" not in temi_g,
+      "radar: 'Onboarding & Retention' mostrato come 'Recruiting & Retention'")
+xlsx = EXPORT.read_bytes()
+survey = core.leggi_survey(io.BytesIO(xlsx), riga=core.elenca_rispondenti(io.BytesIO(xlsx))[0][0])
+righe, _, azienda_y = core.costruisci_matrice(survey, core.leggi_reporting(io.BytesIO(xlsx)))
+commenti = core.leggi_commenti(ROOT / "mod2" / "Y_commenti_dinamici.xlsx")
+check(commenti.get(("Recruiting & Retention", 3), "") != "",
+      "descrizioni: 'Retention & Onboarding' della libreria agganciato a Recruiting & Retention")
+imm, tab = elementi_pptx(righe, xlsx, azienda_y, commenti)
+check(set(imm) == {"radar_reporting.azienda", "radar_reporting.settore", "radar_diversita.azienda",
+                   "radar_diversita.settore", "matrice.grafico"}, "4 radar + grafico matrice generati")
+check(set(tab) == {"matrice.tabella", "matrice.legenda", "descrizioni.tabella1",
+                   "descrizioni.tabella2"}, "tabelle matrice, legenda, descrizioni 1/2 generate")
+
+
+def _cm(png):
+    im = Image.open(png)
+    png.seek(0)
+    return tuple(round(v / im.info["dpi"][0] * 2.54, 1) for v in im.size)
+
+
+check(_cm(imm["radar_reporting.azienda"]) == (16.7, 10.5), "radar benchmark 16,7 x 10,5 cm")
+check(_cm(imm["matrice.grafico"]) == (10.5, 10.5), "grafico matrice 10,5 x 10,5 cm")
+check([r[0] for r in tab["matrice.tabella"]["rows"]][:2] == ["F", "RR"],
+      "tabella matrice con i codici dei temi (F, RR, ...)")
+from mod2.report_pptx import tabella_matrice
+
+quattro = [{"Codice": c, "X praticata": x, "Y comunicata": y, "Quadrante": core.quadrante(x, y)}
+           for c, x, y in (("F", 1.86, 4.0), ("RR", 2.56, 3.0), ("E", 2.05, 2.0), ("ND", 3.1, 2.0))]
+check(tabella_matrice(quattro)["row_colors"] == ["#DCEAF7", "#FAE4F7", "#CAC0DC", "#D9F2D0"],
+      "colori quadranti: Sovraesposizione celeste, Allineamento rosa, Area fragile viola, "
+      "Potenziale nascosto verde")
+
+print("== 13. Report completo sul template di esempio ==")
+from mod1.pptx_filler import mapping_from_survey
+from pptx.oxml.ns import qn
+
+mapping_r, details_r = mapping_from_survey(EXPORT, BASE / "deia_mapping_GM.xlsx", with_details=True)
+b9, s9 = fill_pptx(TEMPLATE, mapping_r, details=details_r, immagini_extra=imm, tabelle_extra=tab)
+p9 = Presentation(b9)
+txt9 = all_text(p9)
+check(s9["n_non_risolti"] == 0 and "{{" not in txt9, "report completo: nessun segnaposto rimasto")
+pics9 = [sh for s in p9.slides for sh in s.shapes if sh.shape_type == MSO_SHAPE_TYPE.PICTURE]
+check(len(pics9) == 7, f"7 grafici (radar, sunburst, 4 benchmark, matrice): trovati {len(pics9)}")
+tabs9 = {sh.table.cell(0, 0).text for s in p9.slides for sh in s.shapes if sh.has_table}
+check({"PUNTI DI FORZA", "AREE DA RAFFORZARE", "Tema", "F"} <= tabs9,
+      "tabelle Sintesi, descrizioni/matrice e legenda presenti")
+mat = next(sh.table for s in p9.slides for sh in s.shapes
+           if sh.has_table and sh.table.cell(0, 1).text == "Maturità DEIA")
+ln = mat.cell(1, 1)._tc.tcPr.find(qn("a:lnL"))
+check(ln is not None and ln.find(qn("a:solidFill"))[0].get("val") == "2B2B2B",
+      "tabella matrice: contorno celle #2b2b2b")
+check(mat.cell(0, 0).fill.fore_color.rgb == _rgb("F78F1E"), "tabella matrice: titoli arancio #f78f1e")
+b9.seek(0)
+(ROOT / "template_esempio_compilato.pptx").write_bytes(b9.getvalue())
 
 print("\nJSON valido:", end=" ")
 json.loads((BASE / "deia_framework.json").read_text(encoding="utf-8"))
