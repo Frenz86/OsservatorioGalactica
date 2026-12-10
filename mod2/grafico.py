@@ -250,7 +250,7 @@ RADAR_COLORI = {
 }
 # grafico a quadranti della matrice (slide "Matrice di trasparenza"): assi
 # da 1 a 4 come la scala dei punteggi
-MATRICE_PPTX = {"size_cm": (10.5, 10.5), "font_quadranti_pt": 12, "font_valori_pt": 10,
+MATRICE_PPTX = {"size_cm": (10.5, 10.5), "font_quadranti_pt": 8.4, "font_valori_pt": 10,
                 "diametro_pallino_pt": 16, "dominio": (1, 4)}
 # titolo di ogni quadrante e il suo angolo esterno (lato x, lato y)
 _QUADRANTI = (("SOVRAESPOSIZIONE", "left", "top"),
@@ -371,7 +371,7 @@ def _sovrapposti(a, b):
 def matrice_png(righe, soglia):
     """Grafico a quadranti per il PPTX (10,5 x 10,5 cm). Pallini grandi nei
     colori dei quadranti (gli stessi della tabella), etichettati con il
-    codice del tema (F, RR, E...); titoli dei quadranti 12 pt, valori 10 pt.
+    codice del tema (F, RR, E...); titoli dei quadranti 8,4 pt, valori 10 pt.
     Le etichette che si sovrappongono vengono spostate e ricollegate al
     proprio pallino da una linea guida. None se non c'e' nulla da disegnare.
 
@@ -403,7 +403,7 @@ def matrice_png(righe, soglia):
     # margini (cm): a sinistra/sotto per assi e titoli, a destra/sopra lo
     # spazio per i pallini che cadono sul bordo (punteggio 4). Il riquadro
     # deve restare largo almeno ~8,7 cm: "SOVRAESPOSIZIONE" a 12 pt occupa
-    # 4,2 cm e deve stare in meta' larghezza
+    # 4,2 cm (a 8,4 pt circa 3 cm) e deve stare in meta' larghezza
     m_sx, m_dx, m_inf, m_sup = 1.4, 0.32, 1.45, 0.35
 
     with plt.rc_context({"font.family": famiglie}):

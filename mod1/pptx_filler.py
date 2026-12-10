@@ -901,10 +901,7 @@ def _radar_image(scores):
         ax.set_xticks(angles)
         ax.set_xticklabels([])
         ax.set_yticks([1, 2, 3, 4])
-        ax.set_yticklabels(["1", "2", "3", "4"], fontsize=fs, color="#808080")
-        ax.set_rlabel_position(45)
-        for t in ax.get_yticklabels():
-            t.set_bbox(dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.85))
+        ax.set_yticklabels([])                      # niente numeri sugli anelli
         ax.spines["polar"].set_color("#CCCCCC")
         ax.grid(color=GRID_HEX, linewidth=0.8)
         ax.set_axisbelow("line")                    # griglia sopra il riempimento
