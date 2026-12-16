@@ -251,7 +251,7 @@ with st.expander(f"Come è stato calcolato l'asse X ({len(dettaglio)} domande)")
         "X(tema) = Σ(risposta × peso × quota) ⁄ Σ(peso × quota). "
         "La quota è 100% sul Tema 1 se il Cod. 2 è vuoto, altrimenti 70% / 30%. "
         "Sono escluse le domande con Cod. standard **MAT**, quelle senza Cod. 1, "
-        "senza peso o con risposta fuori scala 1-4."
+        "senza peso, con risposta fuori scala 1-4 o non presenti nella mappatura."
     )
     if escluse:
         st.markdown("**Domande escluse:** " + ", ".join(

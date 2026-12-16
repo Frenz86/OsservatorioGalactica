@@ -223,7 +223,9 @@ def calcola_x(survey, mappatura=MAPPATURA, codici=CODICI):
 
     Quota = 100% sul Cod. 1 se il Cod. 2 e' vuoto, altrimenti 70% / 30%.
     Sono escluse le domande MAT, quelle senza Cod. 1, senza peso o con risposta
-    non valida. Restituisce (score_per_tema, dettaglio_riga_per_riga).
+    non valida. Le domande presenti nella survey ma non in mappatura (es. MQ18)
+    non entrano nel calcolo, ma compaiono nel dettaglio come escluse.
+    Restituisce (score_per_tema, dettaglio_riga_per_riga).
     """
     num, den, dettaglio = {}, {}, []
     for d in mappatura:
@@ -261,6 +263,15 @@ def calcola_x(survey, mappatura=MAPPATURA, codici=CODICI):
                           "motivo": motivo,
                           "tema1": codici.get(d["cod1"], ""),
                           "tema2": codici.get(d["cod2"], "")})
+
+    mappate = {d["cod"] for d in mappatura}
+    for cod, risposta in survey["risposte"].items():
+        if cod not in mappate:
+            dettaglio.append({**dict.fromkeys(CAMPI, ""), "cod": cod, "peso": "",
+                              "risposta": risposta, "alloc1": 0, "alloc2": 0,
+                              "inclusa": "No",
+                              "motivo": "Non presente nella mappatura",
+                              "tema1": "", "tema2": ""})
 
     score = {t: num[t] / den[t] for t in num if den.get(t)}
     return score, dettaglio
