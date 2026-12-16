@@ -1105,24 +1105,36 @@ def _rgb(colore):
     return RGBColor.from_string(str(colore).lstrip("#").upper())
 
 
-def _bordi_cella(cell, colore, spessore_pt=1.0):
+def _bordi_cella(cell, colore, spessore_pt=1.0, lati=None):
     """Imposta i 4 bordi della cella (lnL/lnR/lnT/lnB, in testa a tcPr come
-    vuole lo schema, prima del riempimento)."""
+    vuole lo schema, prima del riempimento).
+
+    lati: {"L"/"R"/"T"/"B": (colore, spessore_pt) o None} per decidere lato
+    per lato (None = nessuna linea); i lati non indicati usano colore e
+    spessore_pt."""
     from pptx.oxml.xmlchemy import OxmlElement
     tcPr = cell._tc.get_or_add_tcPr()
     tags = ("a:lnL", "a:lnR", "a:lnT", "a:lnB")
+    lati = lati or {}
     for tag in tags:
         for vecchio in tcPr.findall(qn(tag)):
             tcPr.remove(vecchio)
     for i, tag in enumerate(tags):
+        linea = lati.get(tag[-1], (colore, spessore_pt))
         ln = OxmlElement(tag)
-        ln.set("w", str(int(Pt(spessore_pt))))
+        if linea is None:
+            ln.set("w", "0")
+            ln.append(OxmlElement("a:noFill"))
+            tcPr.insert(i, ln)
+            continue
+        col, spessore = linea
+        ln.set("w", str(int(Pt(spessore))))
         ln.set("cap", "flat")
         ln.set("cmpd", "sng")
         ln.set("algn", "ctr")
         fill = OxmlElement("a:solidFill")
         clr = OxmlElement("a:srgbClr")
-        clr.set("val", str(_rgb(colore)))
+        clr.set("val", str(_rgb(col)))
         fill.append(clr)
         ln.append(fill)
         dash = OxmlElement("a:prstDash")
@@ -1176,6 +1188,10 @@ def _swap_shape_with_table(shape, slide, spec):
                      {indice colonna: ...} per le righe dati
       body_anchor    'top' / 'middle' / 'bottom'
       border         colore di tutti i bordi delle celle
+      row_lines      (colore, spessore_pt): al posto di 'border', solo linee
+                     orizzontali sotto ogni riga, nessuna linea verticale
+      header_line    (colore, spessore_pt): con 'row_lines', la linea sotto
+                     l'intestazione
     """
     headers = spec.get("headers")
     rows = spec["rows"]
@@ -1229,7 +1245,19 @@ def _swap_shape_with_table(shape, slide, spec):
                           allinea=_ALLINEA.get(col_align.get(j)), ancora=ancora,
                           riempimento=col_fill.get(j, colore))
 
-    if spec.get("border"):
+    if spec.get("row_lines"):
+        riga_l = tuple(spec["row_lines"])
+        testa_l = tuple(spec.get("header_line") or riga_l)
+
+        def sotto(r):                   # linea fra la riga r e la successiva
+            return testa_l if headers and r == 0 else riga_l
+
+        for r in range(len(rows) + n_head):
+            for c in range(n_col):
+                _bordi_cella(tbl.cell(r, c), None, lati={
+                    "L": None, "R": None,
+                    "T": sotto(r - 1) if r > 0 else None, "B": sotto(r)})
+    elif spec.get("border"):
         for r in range(len(rows) + n_head):
             for c in range(n_col):
                 _bordi_cella(tbl.cell(r, c), spec["border"])

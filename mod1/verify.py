@@ -284,7 +284,7 @@ def _cm(png):
 
 
 check(_cm(imm["radar_reporting.azienda"]) == (16.7, 10.5), "radar benchmark 16,7 x 10,5 cm")
-check(_cm(imm["matrice.grafico"]) == (10.5, 10.5), "grafico matrice 10,5 x 10,5 cm")
+check(_cm(imm["matrice.grafico"]) == (12.2, 11.8), "grafico matrice 12,2 x 11,8 cm")
 check([r[0] for r in tab["matrice.tabella"]["rows"]][:2] == ["F", "RR"],
       "tabella matrice con i codici dei temi (F, RR, ...)")
 from mod2.report_pptx import tabella_matrice
@@ -307,8 +307,15 @@ check(s9["n_non_risolti"] == 0 and "{{" not in txt9, "report completo: nessun se
 pics9 = [sh for s in p9.slides for sh in s.shapes if sh.shape_type == MSO_SHAPE_TYPE.PICTURE]
 check(len(pics9) == 7, f"7 grafici (radar, sunburst, 4 benchmark, matrice): trovati {len(pics9)}")
 tabs9 = {sh.table.cell(0, 0).text for s in p9.slides for sh in s.shapes if sh.has_table}
-check({"PUNTI DI FORZA", "AREE DA RAFFORZARE", "Tema", "F"} <= tabs9,
+check({"PUNTI DI FORZA", "AREE DA RAFFORZARE", "Tema", "SIGLE"} <= tabs9,
       "tabelle Sintesi, descrizioni/matrice e legenda presenti")
+leg = next(sh.table for s in p9.slides for sh in s.shapes
+           if sh.has_table and sh.table.cell(0, 0).text == "SIGLE")
+leg_tc = leg.cell(2, 1)._tc.tcPr
+check(leg_tc.find(qn("a:lnL")).find(qn("a:noFill")) is not None
+      and leg_tc.find(qn("a:lnB")).find(qn("a:solidFill"))[0].get("val") == "E3E3E3"
+      and leg.cell(0, 1)._tc.tcPr.find(qn("a:lnB")).find(qn("a:solidFill"))[0].get("val")
+      == "2B2B2B", "legenda: solo righe orizzontali, linea scura sotto l'intestazione")
 mat = next(sh.table for s in p9.slides for sh in s.shapes
            if sh.has_table and sh.table.cell(0, 1).text == "Maturità DEIA")
 ln = mat.cell(1, 1)._tc.tcPr.find(qn("a:lnL"))

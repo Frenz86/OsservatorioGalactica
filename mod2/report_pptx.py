@@ -64,17 +64,24 @@ def tabella_matrice(righe):
 
 
 def tabella_legenda():
-    """Legenda codice -> tema accanto al grafico: 9,22 x 9,42 cm, Raleway 14."""
+    """Legenda codice -> tema accanto al grafico: 9,22 x 10,2 cm, intestazione
+    SIGLE / AREE DI ANALISI in grassetto con una linea nera sotto, sigle in
+    grassetto, temi Raleway 14, solo linee orizzontali grigio chiaro."""
     return {
-        "headers": None,
+        "headers": ["SIGLE", "AREE DI ANALISI"],
         "rows": [[cod, tema] for cod, tema in core.CODICI.items()],
         "row_colors": [BIANCO] * len(core.CODICI),
-        "size_cm": (9.22, 9.42),
+        "size_cm": (9.22, 10.2),
         "col_widths_cm": [2.05, 7.17],
+        "header_height_cm": 1.0,
         "font": FONT,
+        "header_fill": BIANCO,
+        "header_font": {"size": 11, "bold": True, "color": NERO},
         "body_font": {"size": 14, "color": NERO},
+        "col_font": {0: {"bold": True}},
         "body_anchor": "middle",
-        "border": BORDO_MATRICE,
+        "row_lines": ("E3E3E3", 0.75),
+        "header_line": ("2B2B2B", 1.25),
     }
 
 

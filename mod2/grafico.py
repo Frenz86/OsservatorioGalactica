@@ -250,16 +250,16 @@ RADAR_COLORI = {
 }
 # grafico a quadranti della matrice (slide "Matrice di trasparenza"): assi
 # da 1 a 4 come la scala dei punteggi
-MATRICE_PPTX = {"size_cm": (10.5, 10.5), "font_quadranti_pt": 8.4, "font_valori_pt": 10,
-                "diametro_pallino_pt": 16, "dominio": (1, 4)}
-# titolo di ogni quadrante e il suo angolo esterno (lato x, lato y)
+MATRICE_PPTX = {"size_cm": (12.2, 11.8), "font_quadranti_pt": 8.4, "font_valori_pt": 9,
+                "font_assi_pt": 10, "diametro_pallino_pt": 16, "dominio": (1, 4)}
+ARANCIO_BARRA = "#F78F1E"                 # barra sotto/sopra i titoli dei quadranti
+TESTO_TITOLI = "#222222"                  # titoli dei quadranti
+TESTO_ASSI = "#444444"                    # numeri e titoli degli assi
+# titolo di ogni quadrante: meta' (lato x) e posizione, sopra o sotto il riquadro
 _QUADRANTI = (("SOVRAESPOSIZIONE", "left", "top"),
               ("ALLINEAMENTO VIRTUOSO", "right", "top"),
               ("AREA FRAGILE", "left", "bottom"),
               ("POTENZIALE NASCOSTO", "right", "bottom"))
-# titoli dei quadranti su due righe dove serve, per stare nel riquadro a 12 pt
-_QUADRANTI_A_CAPO = {"ALLINEAMENTO VIRTUOSO": "ALLINEAMENTO\nVIRTUOSO",
-                     "POTENZIALE NASCOSTO": "POTENZIALE\nNASCOSTO"}
 
 
 def _mpl():
@@ -369,11 +369,14 @@ def _sovrapposti(a, b):
 
 
 def matrice_png(righe, soglia):
-    """Grafico a quadranti per il PPTX (10,5 x 10,5 cm). Pallini grandi nei
-    colori dei quadranti (gli stessi della tabella), etichettati con il
-    codice del tema (F, RR, E...); titoli dei quadranti 8,4 pt, valori 10 pt.
-    Le etichette che si sovrappongono vengono spostate e ricollegate al
-    proprio pallino da una linea guida. None se non c'e' nulla da disegnare.
+    """Grafico a quadranti per il PPTX (12,2 x 11,8 cm). Pallini nei colori
+    dei quadranti (gli stessi della tabella), etichettati con il codice del
+    tema (F, RR, E...) sopra o sotto il pallino. I titoli dei quadranti stanno
+    fuori dal riquadro, sopra (Sovraesposizione, Allineamento virtuoso) e
+    sotto l'asse X (Area fragile, Potenziale nascosto), ciascuno con una barra
+    arancio lunga quanto il proprio quadrante. Le etichette che non trovano
+    posto accanto al pallino vengono spostate e ricollegate da una linea
+    guida. None se non c'e' nulla da disegnare.
 
     righe: lista di dict (o DataFrame) con Codice, X praticata, Y comunicata,
     Quadrante, come restituite da deia_core.costruisci_matrice."""
@@ -393,52 +396,84 @@ def matrice_png(righe, soglia):
     if not punti:
         return None
 
+    from matplotlib.lines import Line2D
+
     plt, famiglie = _mpl()
     st = MATRICE_PPTX
     w_cm, h_cm = st["size_cm"]
-    fs_q, fs_v = st["font_quadranti_pt"], st["font_valori_pt"]
+    fs_q, fs_v, fs_a = st["font_quadranti_pt"], st["font_valori_pt"], st["font_assi_pt"]
     diam = st["diametro_pallino_pt"]
     lo, hi = st["dominio"]
     tacche = [lo + 0.5 * i for i in range(int(round((hi - lo) * 2)) + 1)]
-    # margini (cm): a sinistra/sotto per assi e titoli, a destra/sopra lo
-    # spazio per i pallini che cadono sul bordo (punteggio 4). Il riquadro
-    # deve restare largo almeno ~8,7 cm: "SOVRAESPOSIZIONE" a 12 pt occupa
-    # 4,2 cm (a 8,4 pt circa 3 cm) e deve stare in meta' larghezza
-    m_sx, m_dx, m_inf, m_sup = 1.4, 0.32, 1.45, 0.35
+    # margini (cm): a sinistra per numeri e titolo dell'asse Y; sopra per i
+    # titoli dei quadranti alti (sopra ai pallini a quota 4); sotto per numeri,
+    # titoli dei quadranti bassi e titolo dell'asse X; a destra lo spazio dei
+    # pallini sul bordo (punteggio 4)
+    m_sx, m_dx, m_inf, m_sup = 1.45, 0.45, 1.95, 1.0
+    W, H = w_cm - m_sx - m_dx, h_cm - m_inf - m_sup        # riquadro, cm
+
+    def fx(cm):                                          # cm -> frazione figura
+        return cm / w_cm
+
+    def fy(cm):
+        return cm / h_cm
+
+    def x_cm(v):                                         # valore X -> cm figura
+        return m_sx + (v - lo) / (hi - lo) * W
 
     with plt.rc_context({"font.family": famiglie}):
         fig = plt.figure(figsize=(w_cm * _CM, h_cm * _CM))
-        ax = fig.add_axes([m_sx / w_cm, m_inf / h_cm, (w_cm - m_sx - m_dx) / w_cm,
-                           (h_cm - m_inf - m_sup) / h_cm])
+        ax = fig.add_axes([fx(m_sx), fy(m_inf), W / w_cm, H / h_cm])
         ax.set_xlim(lo, hi)
         ax.set_ylim(lo, hi)
         ax.set_xticks(tacche)
         ax.set_yticks(tacche)
-        ax.set_xticklabels([f"{v:.1f}" for v in tacche])
-        ax.set_yticklabels([f"{v:.1f}" for v in tacche])
+        ax.set_xticklabels([_it(v) for v in tacche])
+        ax.set_yticklabels([_it(v) for v in tacche])
         # numeri degli assi staccati quanto il raggio del pallino: un tema con
         # punteggio 1 o 4 sta sul bordo e non deve coprirli
-        ax.tick_params(labelsize=fs_v, colors=MUTED, length=3, width=0.6,
-                       pad=diam / 2 - 2)
+        ax.tick_params(labelsize=fs_v, colors=TESTO_ASSI, length=0, pad=diam / 2 + 1)
         ax.grid(color=GRIGLIA["light"], linewidth=0.6)
         ax.set_axisbelow(True)
         for lato in ("top", "right"):
-            ax.spines[lato].set_visible(False)
+            ax.spines[lato].set_color(GRIGLIA["light"])
+            ax.spines[lato].set_linewidth(0.6)
         for lato in ("left", "bottom"):
-            ax.spines[lato].set_color(MUTED)
+            ax.spines[lato].set_color("#9A9A9A")
             ax.spines[lato].set_linewidth(0.8)
-        ax.set_xlabel(TITOLO_X, fontsize=fs_v, color=MUTED, labelpad=4)
-        ax.set_ylabel(TITOLO_Y, fontsize=fs_v, color=MUTED, labelpad=4)
-        ax.axvline(soglia, color=MUTED, linewidth=0.9, linestyle=(0, (5, 4)), zorder=1)
-        ax.axhline(soglia, color=MUTED, linewidth=0.9, linestyle=(0, (5, 4)), zorder=1)
+        ax.set_ylabel(TITOLO_Y, fontsize=fs_a, color=TESTO_ASSI, labelpad=6)
+        ax.axvline(soglia, color=MUTED, linewidth=0.8, linestyle=(0, (4, 3)), zorder=1)
+        ax.axhline(soglia, color=MUTED, linewidth=0.8, linestyle=(0, (4, 3)), zorder=1)
 
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
-        px_pt = 72 / fig.dpi                         # da pixel a punti
+        px_pt = 72 / fig.dpi                             # da pixel a punti
 
         def bbox_pt(artista):
             bb = artista.get_window_extent(renderer)
             return (bb.x0 * px_pt, bb.y0 * px_pt, bb.x1 * px_pt, bb.y1 * px_pt)
+
+        # titoli dei quadranti fuori dal riquadro, con la barra arancio
+        pt = _PT_CM                                      # 1 pt in cm
+        stacco_barra = 0.12                              # cm fra le due barre
+        sotto_numeri = min(bbox_pt(t)[1] for t in ax.get_xticklabels()) * pt
+        y_barra = {"top": (h_cm - m_sup) + (diam / 2 + 4) * pt,   # sopra i pallini a 4
+                   "bottom": sotto_numeri - 4 * pt}
+        for testo, lato_x, lato_y in _QUADRANTI:
+            x0, x1 = (lo, soglia) if lato_x == "left" else (soglia, hi)
+            a, b = x_cm(x0) + stacco_barra, x_cm(x1) - stacco_barra
+            yb = y_barra[lato_y]
+            fig.add_artist(Line2D([fx(a), fx(b)], [fy(yb), fy(yb)], color=ARANCIO_BARRA,
+                                  linewidth=2.2, solid_capstyle="butt",
+                                  transform=fig.transFigure))
+            dy = 3 * pt
+            fig.text(fx((a + b) / 2), fy(yb + dy if lato_y == "top" else yb - dy), testo,
+                     ha="center", va="bottom" if lato_y == "top" else "top",
+                     fontsize=fs_q, fontweight="bold", color=TESTO_TITOLI)
+        # titolo dell'asse X sotto ai titoli dei quadranti bassi
+        y_tit_x = y_barra["bottom"] - (3 + fs_q * 1.25 + 6) * pt
+        fig.text(fx(m_sx + W / 2), fy(y_tit_x), TITOLO_X, ha="center", va="top",
+                 fontsize=fs_a, color=TESTO_ASSI)
 
         area = bbox_pt(ax.patch)
         raggio = diam / 2
@@ -449,68 +484,40 @@ def matrice_png(righe, soglia):
         ostacoli = [(cx - raggio, cy - raggio, cx + raggio, cy + raggio)
                     for cx, cy in centri]                # rettangoli occupati, in pt
 
-        # titoli dei quadranti: nell'angolo esterno del proprio quadrante; se
-        # li' cade un pallino (es. punteggio 4), nel primo altro angolo libero
-        # dello stesso quadrante
-        stacco = 3                                   # pt dai bordi e dalle soglie
-
-        def titolo_in(testo, x, y, x_est, y_est):
-            """Titolo nell'angolo (x, y) del quadrante, allineato verso l'interno."""
-            ha = "left" if x == min(x_est, soglia) else "right"
-            va = "bottom" if y == min(y_est, soglia) else "top"
-            return ax.text(x, y, _QUADRANTI_A_CAPO.get(testo, testo), ha=ha, va=va,
-                           multialignment=ha, fontsize=fs_q, fontweight="bold",
-                           color=MUTED, zorder=2, linespacing=1.05,
-                           transform=_scosta(ax, stacco if ha == "left" else -stacco,
-                                             stacco if va == "bottom" else -stacco),
-                           bbox=dict(boxstyle="square,pad=0.1", fc="white", ec="none",
-                                     alpha=0.85))
-
-        for testo, lato_x, lato_y in _QUADRANTI:
-            x_est = lo if lato_x == "left" else hi
-            y_est = hi if lato_y == "top" else lo
-            angoli = [(x_est, y_est), (x_est, soglia), (soglia, y_est), (soglia, soglia)]
-            for x, y in angoli:
-                titolo = titolo_in(testo, x, y, x_est, y_est)
-                if not any(_sovrapposti(bbox_pt(titolo), o) for o in ostacoli):
-                    break
-                titolo.remove()
-            else:                                    # quadrante pieno: angolo esterno
-                titolo = titolo_in(testo, x_est, y_est, x_est, y_est)
-                titolo.set_zorder(1)                 # dietro ai pallini
-            ostacoli.append(bbox_pt(titolo))
-
         ax.scatter([p[1] for p in punti], [p[2] for p in punti], s=diam ** 2,
                    c=[COLORI_QUADRANTE.get(p[3], "#FFFFFF") for p in punti],
                    edgecolors=BORDO_MATRICE, linewidths=0.8, zorder=4, clip_on=False)
 
-        # etichette: a destra del pallino, poi a sinistra, sopra, sotto; se e'
-        # tutto occupato scendono/salgono a gradini, con una linea guida
+        # etichette: sopra il pallino, poi sotto, a destra, a sinistra; poi in
+        # diagonale e infine a gradini, con una linea guida verso il pallino
         alt = fs_v * 1.15
-        gap = raggio + 2.5
+        gap = raggio + 2
         ordine = sorted(range(len(punti)), key=lambda i: (-centri[i][1], centri[i][0]))
         for i in ordine:
             cod = str(punti[i][0])
             larg = _larghezza_pt(cod, fs_v, famiglie, bold=True)
             cx, cy = centri[i]
-            candidati = [(gap, 0, "left"), (-gap, 0, "right"),
-                         (0, gap + alt / 2, "center"), (0, -gap - alt / 2, "center")]
-            for k in range(1, 8):
-                for segno in (-1, 1):
-                    candidati += [(gap, segno * k * (alt + 1), "left"),
-                                  (-gap, segno * k * (alt + 1), "right")]
+            vert = gap + alt / 2
+            diag_x = raggio + larg / 2 + 2
+            candidati = [(0, vert, "center", False), (0, -vert, "center", False),
+                         (gap + 1, 0, "left", False), (-gap - 1, 0, "right", False)]
+            for k in range(0, 6):
+                for sy in (-1, 1):
+                    for sx in (1, -1):
+                        candidati.append((sx * diag_x, sy * (vert + 4 + k * (alt + 1)),
+                                          "center", True))
             scelto = None
-            for ddx, ddy, ha in candidati:
+            for ddx, ddy, ha, guida in candidati:
                 lx, ly = cx + ddx, cy + ddy
                 x0 = lx if ha == "left" else lx - larg if ha == "right" else lx - larg / 2
                 box = (x0 - 1, ly - alt / 2, x0 + larg + 1, ly + alt / 2)
-                dentro = (box[0] >= area[0] and box[2] <= area[2] + 4
-                          and box[1] >= area[1] and box[3] <= area[3] + 4)
+                dentro = (box[0] >= area[0] - 2 and box[2] <= area[2] + 6
+                          and box[1] >= area[1] and box[3] <= area[3])
                 if dentro and not any(_sovrapposti(box, o) for o in ostacoli):
-                    scelto = (lx, ly, ha, box, ddx != 0 and ddy != 0)
+                    scelto = (lx, ly, ha, box, guida)
                     break
-            if scelto is None:                       # nessun posto libero: a destra
-                lx, ly = cx + gap, cy
+            if scelto is None:                           # nessun posto libero: a destra
+                lx, ly = cx + gap + 1, cy
                 scelto = (lx, ly, "left", (lx, ly - alt / 2, lx + larg, ly + alt / 2), False)
             lx, ly, ha, box, guida = scelto
             ostacoli.append(box)
@@ -518,8 +525,10 @@ def matrice_png(righe, soglia):
             ax.text(xd, yd, cod, ha=ha, va="center", fontsize=fs_v, fontweight="bold",
                     color=INK["light"], zorder=5, clip_on=False)
             if guida:
-                bordo = box[0] + 1 if ha == "left" else box[2] - 1
-                xe, ye = ax.transData.inverted().transform((bordo / px_pt, ly / px_pt))
+                # dal pallino al punto del riquadro dell'etichetta piu' vicino
+                ex = min(max(cx, box[0] + 1), box[2] - 1)
+                ey = min(max(cy, box[1] + 1), box[3] - 1)
+                xe, ye = ax.transData.inverted().transform((ex / px_pt, ey / px_pt))
                 ax.plot([punti[i][1], xe], [punti[i][2], ye], color=MUTED,
                         linewidth=0.6, zorder=3, clip_on=False)
         return _png(fig, plt)
